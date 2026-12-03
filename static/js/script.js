@@ -1,124 +1,380 @@
-const button = document.getElementById("research-btn");
+function escapeHtml(text) {
+    return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
 
-const loading = document.getElementById("loading");
+function parseSseChunk(buffer) {
+    const normalized = String(buffer || "").replace(/\r\n/g, "\n");
+    const blocks = normalized.split("\n\n");
+    const remainder = blocks.pop() ?? "";
+    const events = [];
 
-const reportContent =
-    document.getElementById("report-content");
+    for (const block of blocks) {
+        if (!block.trim()) continue;
+        let eventName = "message";
+        const dataLines = [];
 
-const sourcesList =
-    document.getElementById("sources-list");
+        for (const line of block.split("\n")) {
+            if (!line || line.startsWith(":")) continue;
+            if (line.startsWith("event:")) {
+                eventName = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trimStart());
+            }
+        }
 
-const loadingText =
-    document.getElementById("loading-text");
-
-
-button.addEventListener("click", async () => {
-
-    const question =
-        document.getElementById("question").value.trim();
-
-
-    if(question === ""){
-
-        alert("Please enter a question.");
-
-        return;
-
+        if (dataLines.length === 0) continue;
+        try {
+            const data = JSON.parse(dataLines.join("\n"));
+            events.push({ event: eventName, data });
+        } catch (_) {
+            // Skip malformed JSON frames so subsequent frames still process.
+        }
     }
 
+    return { events, remainder };
+}
 
-    loading.hidden = false;
-    button.disabled = true;
-
-    button.textContent = "Researching...";
-
-
-    reportContent.innerHTML = "";
-
-    sourcesList.innerHTML = "";
-
-
+function formatHostname(rawUrl) {
+    const trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return "Source";
     try {
+        return new URL(trimmed).hostname.replace(/^www\./, "") || trimmed;
+    } catch (_) {
+        return trimmed;
+    }
+}
 
-    loading.hidden = false;
+function formatScore(score) {
+    if (typeof score === "number" && Number.isFinite(score)) {
+        return score.toFixed(2);
+    }
+    return "—";
+}
 
-    loadingText.textContent =
-        "Researching your question...";
+function renderMarkdown(markdownText, markedLib) {
+    const text = String(markdownText || "");
+    if (markedLib && typeof markedLib.parse === "function") {
+        return markedLib.parse(text);
+    }
+    return text
+        .split(/\n{2,}/)
+        .filter((part) => part.trim())
+        .map((part) => `<p>${escapeHtml(part).replace(/\n/g, "<br>")}</p>`)
+        .join("");
+}
 
-    button.disabled = true;
+function isSafeHttpUrl(rawUrl) {
+    return /^https?:\/\//i.test(String(rawUrl || "").trim());
+}
 
-    button.textContent = "Researching...";
+if (typeof document !== "undefined") {
+    const THEME_KEY = "research-agent-theme";
+    const questionInput = document.getElementById("question");
+    const researchBtn = document.getElementById("research-btn");
+    const themeToggle = document.getElementById("theme-toggle");
+    const themeLabel = themeToggle?.querySelector(".theme-label");
+    const workspace = document.getElementById("workspace");
+    const errorBanner = document.getElementById("error-banner");
+    const iterationBadge = document.getElementById("iteration-badge");
+    const copyReportBtn = document.getElementById("copy-report-btn");
+    const reportContent = document.getElementById("report-content");
+    const traceQuery = document.getElementById("trace-query");
+    const traceFeedback = document.getElementById("trace-feedback");
+    const sourcesList = document.getElementById("sources-list");
+    const starterChips = document.querySelectorAll(".starter-chip");
 
-    reportContent.innerHTML = "";
+    let activeController = null;
+    let latestReportMarkdown = "";
+    let copyTimer = null;
 
-    sourcesList.innerHTML = "";
-
-
-    const response = await fetch("/research", {
-
-        method: "POST",
-
-        headers: {
-            "Content-Type": "application/json"
-        },
-
-        body: JSON.stringify({
-            question: question
-        })
-
-    });
-
-
-    if (!response.ok) {
-        throw new Error(`HTTP error: ${response.status}`);
+    function syncThemeUi(theme) {
+        document.documentElement.dataset.theme = theme;
+        if (themeLabel) {
+            themeLabel.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+        }
     }
 
+    syncThemeUi(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
 
-    const data = await response.json();
-
-
-    reportContent.innerHTML =
-        marked.parse(data.report);
-
-
-    data.sources.forEach(source => {
-
-        const li = document.createElement("li");
-
-        const a = document.createElement("a");
-
-        a.href = source.url;
-
-        a.target = "_blank";
-
-        a.rel = "noopener noreferrer";
-
-        a.textContent = source.title;
-
-        li.appendChild(a);
-
-        sourcesList.appendChild(li);
-
+    themeToggle?.addEventListener("click", () => {
+        const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+        syncThemeUi(next);
+        try {
+            localStorage.setItem(THEME_KEY, next);
+        } catch (_) {}
     });
 
+    function setStepState(stepName, state, statusText) {
+        const el = document.querySelector(`.pipeline-step[data-step="${stepName}"]`);
+        if (!el) return;
+        el.dataset.state = state;
+        const statusEl = el.querySelector(".step-status");
+        if (statusEl && statusText !== undefined) {
+            statusEl.textContent = statusText;
+        }
+    }
+
+    function resetPipelineForIteration(iteration, maxIterations) {
+        if (iterationBadge) {
+            iterationBadge.textContent = `Iter ${iteration} / ${maxIterations}`;
+        }
+        setStepState("planner", "active", "Planning query...");
+        setStepState("search", "idle", "Waiting");
+        setStepState("writer", "idle", "Waiting");
+        setStepState("evaluator", "idle", "Waiting");
+    }
+
+    function showError(message) {
+        if (!errorBanner) return;
+        errorBanner.textContent = message;
+        errorBanner.hidden = false;
+    }
+
+    function clearError() {
+        if (!errorBanner) return;
+        errorBanner.textContent = "";
+        errorBanner.hidden = true;
+    }
+
+    function renderSources(sources) {
+        if (!sourcesList) return;
+        sourcesList.innerHTML = "";
+        for (const source of sources || []) {
+            const li = document.createElement("li");
+            li.className = "source-card";
+
+            const meta = document.createElement("div");
+            meta.className = "source-meta";
+
+            const host = document.createElement("span");
+            host.textContent = formatHostname(source.url);
+
+            const score = document.createElement("span");
+            score.className = "source-score";
+            score.textContent = formatScore(source.score);
+
+            meta.appendChild(host);
+            meta.appendChild(score);
+
+            const link = document.createElement("a");
+            link.className = "source-link";
+            link.textContent = source.title || formatHostname(source.url);
+            if (isSafeHttpUrl(source.url)) {
+                link.href = source.url;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+            } else {
+                link.href = "#";
+            }
+
+            li.appendChild(meta);
+            li.appendChild(link);
+            sourcesList.appendChild(li);
+        }
+    }
+
+    function applyStreamEvent(eventName, data, state) {
+        if (eventName === "error") {
+            state.sawError = true;
+            showError(data?.message || "Something went wrong while generating the report.");
+            return;
+        }
+
+        if (eventName === "done") {
+            state.sawDone = true;
+            if (typeof data?.report === "string" && data.report) {
+                latestReportMarkdown = data.report;
+                reportContent.innerHTML = renderMarkdown(data.report, window.marked);
+                copyReportBtn.disabled = false;
+            }
+            if (Array.isArray(data?.sources)) {
+                renderSources(data.sources);
+            }
+            return;
+        }
+
+        if (eventName !== "step" || !data) return;
+
+        const maxIter = data.max_iterations || state.maxIterations;
+        state.maxIterations = maxIter;
+        const iter = data.iteration || state.iteration || 1;
+        state.iteration = iter;
+        if (iterationBadge) {
+            iterationBadge.textContent = `Iter ${iter} / ${maxIter}`;
+        }
+
+        if (data.node === "planner") {
+            if (iter > 1) {
+                resetPipelineForIteration(iter, maxIter);
+            }
+            setStepState("planner", "done", "Query ready");
+            setStepState("search", "active", "Searching web...");
+            if (traceQuery) {
+                traceQuery.textContent = data.search_query || "—";
+            }
+        } else if (data.node === "search") {
+            const count = Array.isArray(data.sources) ? data.sources.length : 0;
+            setStepState("search", "done", `${count} sources`);
+            setStepState("writer", "active", "Drafting report...");
+            renderSources(data.sources || []);
+        } else if (data.node === "writer") {
+            setStepState("writer", "done", "Draft ready");
+            setStepState("evaluator", "active", "Reviewing...");
+            if (typeof data.report === "string") {
+                latestReportMarkdown = data.report;
+                reportContent.innerHTML = renderMarkdown(data.report, window.marked);
+                copyReportBtn.disabled = !data.report;
+            }
+        } else if (data.node === "evaluator") {
+            const needsMore = Boolean(data.needs_more_research);
+            if (traceFeedback) {
+                traceFeedback.textContent = data.feedback || (needsMore ? "Needs more research" : "Sufficient");
+            }
+            if (needsMore && iter < maxIter) {
+                setStepState("evaluator", "active", "Refining...");
+                setStepState("planner", "active", "Re-planning...");
+            } else {
+                setStepState("evaluator", "done", "Sufficient");
+            }
+        }
+    }
+
+    async function startResearch() {
+        const question = questionInput.value.trim();
+        if (!question) {
+            workspace.hidden = false;
+            showError("Please enter a research question before submitting.");
+            questionInput.focus();
+            return;
+        }
+
+        if (activeController) {
+            activeController.abort();
+        }
+        const controller = new AbortController();
+        activeController = controller;
+
+        document.body.classList.remove("is-idle");
+        workspace.hidden = false;
+        clearError();
+        resetPipelineForIteration(1, 3);
+        latestReportMarkdown = "";
+        reportContent.innerHTML = "";
+        sourcesList.innerHTML = "";
+        traceQuery.textContent = "—";
+        traceFeedback.textContent = "—";
+        copyReportBtn.disabled = true;
+        researchBtn.disabled = true;
+        researchBtn.textContent = "Researching...";
+
+        const streamState = {
+            iteration: 1,
+            maxIterations: 3,
+            sawDone: false,
+            sawError: false,
+        };
+
+        try {
+            const response = await fetch("/research/stream", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ question }),
+                signal: controller.signal,
+            });
+
+            if (!response.ok) {
+                let message = `Request failed (${response.status}).`;
+                try {
+                    const errJson = await response.json();
+                    if (errJson?.detail) message = errJson.detail;
+                } catch (_) {}
+                throw new Error(message);
+            }
+
+            if (!response.body) {
+                throw new Error("Streaming is unavailable in this browser.");
+            }
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const parsed = parseSseChunk(buffer);
+                buffer = parsed.remainder;
+                for (const item of parsed.events) {
+                    applyStreamEvent(item.event, item.data, streamState);
+                }
+            }
+
+            if (buffer.trim()) {
+                const tail = parseSseChunk(buffer + "\n\n");
+                for (const item of tail.events) {
+                    applyStreamEvent(item.event, item.data, streamState);
+                }
+            }
+
+            if (!streamState.sawDone && !streamState.sawError) {
+                showError("Connection ended before the report finished.");
+            }
+        } catch (err) {
+            if (err?.name === "AbortError") return;
+            console.error(err);
+            showError(err?.message || "Something went wrong while generating the report.");
+        } finally {
+            if (activeController === controller) {
+                activeController = null;
+                researchBtn.disabled = false;
+                researchBtn.textContent = "Research";
+            }
+        }
+    }
+
+    researchBtn?.addEventListener("click", startResearch);
+
+    questionInput?.addEventListener("keydown", (event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+            event.preventDefault();
+            startResearch();
+        }
+    });
+
+    for (const chip of starterChips) {
+        chip.addEventListener("click", () => {
+            questionInput.value = chip.dataset.question || "";
+            startResearch();
+        });
+    }
+
+    copyReportBtn?.addEventListener("click", async () => {
+        if (!latestReportMarkdown) return;
+        try {
+            await navigator.clipboard.writeText(latestReportMarkdown);
+            copyReportBtn.textContent = "Copied";
+            if (copyTimer) clearTimeout(copyTimer);
+            copyTimer = setTimeout(() => {
+                copyReportBtn.textContent = "Copy Markdown";
+            }, 1800);
+        } catch (_) {
+            showError("Unable to copy markdown to clipboard.");
+        }
+    });
 }
-catch (error) {
 
-    console.error(error);
-
-    reportContent.innerHTML = `
-        <p>
-            Something went wrong while generating the report.
-        </p>
-    `;
-
+if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+        escapeHtml,
+        parseSseChunk,
+        formatHostname,
+        formatScore,
+        renderMarkdown,
+    };
 }
-finally {
-
-    loading.hidden = true;
-
-    button.disabled = false;
-
-    button.textContent = "🔍 Research";
-
-}});
