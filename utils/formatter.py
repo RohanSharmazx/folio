@@ -18,3 +18,20 @@ def format_search_result(search_results: List[SearchResult]) -> str:
         parts.append(formatted)
         counter+=1
     return "\n".join(parts)
+
+
+def extract_text(content) -> str:
+    """Normalize LLM response content (str or content-block list) to plain text."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") in (None, "text") and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+        return "".join(parts)
+    return str(content)
