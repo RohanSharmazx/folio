@@ -1,79 +1,123 @@
 <!DOCTYPE html>
-<html lang="en">
-
+<html lang="en" data-theme="light">
 <head>
-
     <meta charset="UTF-8">
-
-    <meta
-        name="viewport"
-        content="width=device-width, initial-scale=1.0">
-
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI Research Agent</title>
-
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem("research-agent-theme");
+                if (saved === "dark" || saved === "light") {
+                    document.documentElement.dataset.theme = saved;
+                }
+            } catch (_) {}
+        })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/style.css">
-
 </head>
-
-<body>
-
-    <div class="container">
-
-        <header>
-
-            <h1>🤖 AI Research Agent</h1>
-
-            <p>
-                Research complex topics using a multi-agent AI workflow
-                powered by LangGraph, FastAPI and web search.
-            </p>
-
+<body class="is-idle">
+    <div class="page-shell">
+        <header class="masthead">
+            <div class="masthead-top">
+                <span class="kicker">Multi-Agent Research Desk</span>
+                <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch color theme">
+                    <span class="theme-label">Dark mode</span>
+                </button>
+            </div>
+            <h1>AI Research Agent</h1>
+            <p class="subtitle">Plans search queries, gathers live web evidence, drafts structured reports, and verifies completeness in a multi-step loop.</p>
         </header>
 
-        <section class="search-box">
+        <section class="composer" aria-label="Research prompt">
+            <div class="composer-box">
+                <label class="sr-only" for="question">Research question</label>
+                <textarea
+                    id="question"
+                    rows="3"
+                    placeholder="Ask a complex question to investigate across live web sources..."></textarea>
+                <div class="composer-bar">
+                    <span class="shortcut-hint"><kbd>Cmd</kbd> / <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to submit</span>
+                    <button id="research-btn" class="primary-btn" type="button">Research</button>
+                </div>
+            </div>
 
-            <textarea
-                id="question"
-                placeholder="e.g. Why are quantum computers difficult to build?"></textarea>
-
-            <button id="research-btn">
-                🔍 Research
-            </button>
-
+            <div class="starter-row" aria-label="Example questions">
+                <button class="starter-chip" type="button" data-question="Why are quantum computers still difficult to scale?">
+                    Why are quantum computers still difficult to scale?
+                </button>
+                <button class="starter-chip" type="button" data-question="How do solid-state batteries compare to lithium-ion in 2026?">
+                    How do solid-state batteries compare to lithium-ion in 2026?
+                </button>
+                <button class="starter-chip" type="button" data-question="What caused recent breakthroughs in protein folding models?">
+                    What caused recent breakthroughs in protein folding models?
+                </button>
+            </div>
         </section>
 
-       <section id="loading" hidden>
+        <main id="workspace" class="workspace" hidden>
+            <div id="error-banner" class="error-banner" role="alert" hidden></div>
 
-    <div class="spinner"></div>
+            <section id="pipeline-strip" class="pipeline-strip" aria-label="Agent pipeline progress">
+                <div class="pipeline-head">
+                    <span class="pipeline-title">Live Agent Pipeline</span>
+                    <span id="iteration-badge" class="iteration-badge">Iter 0 / 3</span>
+                </div>
+                <ol class="pipeline-steps">
+                    <li class="pipeline-step" data-step="planner" data-state="idle">
+                        <span class="step-head"><span class="step-dot" aria-hidden="true"></span><span class="step-num">1.</span> Planner</span>
+                        <span class="step-status">Waiting</span>
+                    </li>
+                    <li class="pipeline-step" data-step="search" data-state="idle">
+                        <span class="step-head"><span class="step-dot" aria-hidden="true"></span><span class="step-num">2.</span> Search</span>
+                        <span class="step-status">Waiting</span>
+                    </li>
+                    <li class="pipeline-step" data-step="writer" data-state="idle">
+                        <span class="step-head"><span class="step-dot" aria-hidden="true"></span><span class="step-num">3.</span> Writer</span>
+                        <span class="step-status">Waiting</span>
+                    </li>
+                    <li class="pipeline-step" data-step="evaluator" data-state="idle">
+                        <span class="step-head"><span class="step-dot" aria-hidden="true"></span><span class="step-num">4.</span> Evaluator</span>
+                        <span class="step-status">Waiting</span>
+                    </li>
+                </ol>
+            </section>
 
-    <p id="loading-text">
-        Researching your question...
-    </p>
+            <div class="desk-grid">
+                <article id="report-panel" class="panel report-panel">
+                    <div class="panel-head">
+                        <h2>Research Report</h2>
+                        <button id="copy-report-btn" class="ghost-btn" type="button" disabled>Copy Markdown</button>
+                    </div>
+                    <div id="report-content" class="prose"></div>
+                </article>
 
-</section>
+                <aside id="trace-panel" class="panel trace-panel" aria-label="Sources and agent trace">
+                    <div class="trace-section">
+                        <h3>Agent Trace</h3>
+                        <div class="trace-block">
+                            <span class="trace-label">Search Query</span>
+                            <p id="trace-query" class="trace-mono">—</p>
+                        </div>
+                        <div class="trace-block">
+                            <span class="trace-label">Evaluator Verdict</span>
+                            <p id="trace-feedback" class="trace-text">—</p>
+                        </div>
+                    </div>
 
-        <section id="report">
-
-            <h2>Report</h2>
-
-            <div id="report-content"></div>
-
-        </section>
-
-        <section id="sources">
-
-            <h2>Sources</h2>
-
-            <ul id="sources-list"></ul>
-
-        </section>
-
+                    <div class="sources-section">
+                        <h3>Sources</h3>
+                        <ul id="sources-list" class="sources-list"></ul>
+                    </div>
+                </aside>
+            </div>
+        </main>
     </div>
 
-    <!-- Load these AFTER the HTML exists -->
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="/static/js/script.js"></script>
-
 </body>
-
 </html>
