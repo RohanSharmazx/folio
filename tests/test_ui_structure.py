@@ -67,6 +67,11 @@ class UiStructureTests(unittest.TestCase):
         self.assertEqual(len(parser.starter_questions), 3)
         self.assertTrue(all(q.strip() for q in parser.starter_questions))
 
+    def test_error_banner_is_outside_workspace(self):
+        err_pos = self.html.index('id="error-banner"')
+        ws_pos = self.html.index('id="workspace"')
+        self.assertLess(err_pos, ws_pos)
+
     def test_css_defines_both_themes_and_craft_rules(self):
         for token in ["#FAF8F5", "#14532D", "#0B0D10", "#10B981", '[data-theme="dark"]', "tabular-nums", "text-wrap: balance"]:
             self.assertIn(token, self.css)

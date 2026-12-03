@@ -8,6 +8,8 @@ const {
     formatHostname,
     formatScore,
     renderMarkdown,
+    resolveEvaluatorDisplay,
+    haltStepState,
 } = require("../static/js/script.js");
 
 test("test_parseSseChunk_handles_split_chunks", () => {
@@ -45,4 +47,16 @@ test("test_renderMarkdown_falls_back_safely_without_marked", () => {
     assert.equal(html.includes("<script>"), false);
     assert.equal(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), true);
     assert.equal(html.includes("Hello"), true);
+});
+
+test("test_resolveEvaluatorDisplay_handles_max_iterations_incomplete", () => {
+    assert.deepEqual(resolveEvaluatorDisplay(true, 1, 3), { state: "active", statusText: "Refining..." });
+    assert.deepEqual(resolveEvaluatorDisplay(true, 3, 3), { state: "done", statusText: "Max iterations" });
+    assert.deepEqual(resolveEvaluatorDisplay(false, 2, 3), { state: "done", statusText: "Sufficient" });
+});
+
+test("test_haltStepState_stops_active_steps_only", () => {
+    assert.deepEqual(haltStepState("active"), { state: "idle", statusText: "Stopped" });
+    assert.deepEqual(haltStepState("done"), { state: "done", statusText: null });
+    assert.deepEqual(haltStepState("idle"), { state: "idle", statusText: null });
 });

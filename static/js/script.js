@@ -72,6 +72,21 @@ function isSafeHttpUrl(rawUrl) {
     return /^https?:\/\//i.test(String(rawUrl || "").trim());
 }
 
+function resolveEvaluatorDisplay(needsMoreResearch, iteration, maxIterations) {
+    const needsMore = Boolean(needsMoreResearch);
+    if (needsMore && iteration < maxIterations) {
+        return { state: "active", statusText: "Refining..." };
+    }
+    return { state: "done", statusText: needsMore ? "Max iterations" : "Sufficient" };
+}
+
+function haltStepState(state) {
+    if (state === "active") {
+        return { state: "idle", statusText: "Stopped" };
+    }
+    return { state, statusText: null };
+}
+
 if (typeof document !== "undefined") {
     const THEME_KEY = "research-agent-theme";
     const questionInput = document.getElementById("question");
@@ -129,7 +144,19 @@ if (typeof document !== "undefined") {
         setStepState("evaluator", "idle", "Waiting");
     }
 
+    function haltActiveSteps() {
+        for (const el of document.querySelectorAll(".pipeline-step")) {
+            const next = haltStepState(el.dataset.state);
+            el.dataset.state = next.state;
+            if (next.statusText !== null) {
+                const statusEl = el.querySelector(".step-status");
+                if (statusEl) statusEl.textContent = next.statusText;
+            }
+        }
+    }
+
     function showError(message) {
+        haltActiveSteps();
         if (!errorBanner) return;
         errorBanner.textContent = message;
         errorBanner.hidden = false;
@@ -235,11 +262,10 @@ if (typeof document !== "undefined") {
             if (traceFeedback) {
                 traceFeedback.textContent = data.feedback || (needsMore ? "Needs more research" : "Sufficient");
             }
+            const evalUi = resolveEvaluatorDisplay(needsMore, iter, maxIter);
+            setStepState("evaluator", evalUi.state, evalUi.statusText);
             if (needsMore && iter < maxIter) {
-                setStepState("evaluator", "active", "Refining...");
                 setStepState("planner", "active", "Re-planning...");
-            } else {
-                setStepState("evaluator", "done", "Sufficient");
             }
         }
     }
@@ -247,7 +273,6 @@ if (typeof document !== "undefined") {
     async function startResearch() {
         const question = questionInput.value.trim();
         if (!question) {
-            workspace.hidden = false;
             showError("Please enter a research question before submitting.");
             questionInput.focus();
             return;
@@ -376,5 +401,7 @@ if (typeof module !== "undefined" && module.exports) {
         formatHostname,
         formatScore,
         renderMarkdown,
+        resolveEvaluatorDisplay,
+        haltStepState,
     };
 }
