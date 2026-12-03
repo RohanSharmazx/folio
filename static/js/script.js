@@ -93,6 +93,8 @@ if (typeof document !== "undefined") {
     const researchBtn = document.getElementById("research-btn");
     const themeToggle = document.getElementById("theme-toggle");
     const themeLabel = themeToggle?.querySelector(".theme-label");
+    const staticPreview = document.documentElement.dataset.staticPreview === "true";
+    const staticPreviewNotice = document.getElementById("static-preview-notice");
     const workspace = document.getElementById("workspace");
     const errorBanner = document.getElementById("error-banner");
     const iterationBadge = document.getElementById("iteration-badge");
@@ -115,6 +117,9 @@ if (typeof document !== "undefined") {
     }
 
     syncThemeUi(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+    if (staticPreview && staticPreviewNotice) {
+        staticPreviewNotice.hidden = false;
+    }
 
     themeToggle?.addEventListener("click", () => {
         const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -271,6 +276,11 @@ if (typeof document !== "undefined") {
     }
 
     async function startResearch() {
+        if (staticPreview) {
+            showError("Live research requires the Python backend, which is not hosted on GitHub Pages.");
+            return;
+        }
+
         const question = questionInput.value.trim();
         if (!question) {
             showError("Please enter a research question before submitting.");
