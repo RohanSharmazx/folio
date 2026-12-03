@@ -42,3 +42,4 @@ dist/
 *.temp
 .vercel
 .worktrees/
+.superpowers/
